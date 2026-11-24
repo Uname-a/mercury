@@ -99,8 +99,8 @@ typedef struct
      * frame itself (RX_CAROUSEL). */
     uint8_t  session_id;
     int      mode;
-    uint8_t  payload[1280];           /* >= largest user payload: QAM16C2
-                                       * carries 1213 - 8 = 1205 bytes      */
+    uint8_t  payload[1280];           /* >= largest user payload: DATAC17
+                                       * carries 1184 - 8 = 1176 bytes      */
     size_t   payload_len;
 
     /* RX_CAROUSEL: the control decoder (DATAC16) produced it; otherwise the
@@ -158,7 +158,8 @@ typedef struct
     uint8_t  session_id;               /* random byte chosen by caller         */
     int      call_sends_done;          /* CALLs sent this attempt (escalation) */
     int      call_carrier;             /* the carrier the last CALL went out on */
-    int      call_rx_mode;             /* the carrier we ACCEPT on (accept_carrier) */
+    int      call_rx_mode;             /* the connect's ACCEPT carrier: the one we key it
+                                        * on (accept_carrier), or calling, the one it came on */
     char     remote_call[CALLSIGN_MAX_SIZE];
     char     local_call[CALLSIGN_MAX_SIZE];  /* our dialed callsign/SSID for an
                                               * accepted incoming CALL (empty =>
@@ -357,6 +358,9 @@ typedef struct
     /** The session's MFSK floor (arq_floor_mode), set with its seed: the
      *  geometry patterns are keyed and detected at.  Optional. */
     void (*set_floor_mode)(int mode);
+    /** Stop what the modem is keying: a session that ends with no peer left
+     *  to hear it does not play its keydown out.  Optional. */
+    void (*cut_tx)(const char *why);
 } arq_fsm_callbacks_t;
 
 /**
@@ -431,7 +435,8 @@ arq_listen_end_t arq_fsm_dispatch_ends_listening(arq_session_t *sess, const arq_
 int arq_fsm_timeout_ms(const arq_session_t *sess, uint64_t now);
 
 /** The carrier the next CALL goes out on: the control mode for the first
- *  ARQ_CALL_FAST_SLOTS, then MFSK and the control mode alternately. */
+ *  ARQ_CALL_FAST_SLOTS, then MFSK and the control mode alternately -- or,
+ *  wider than 500 Hz, the floor and then the 500 Hz MFSK twice. */
 int arq_call_carrier(const arq_session_t *sess);
 /** Whether a pattern can arrive now (the modem's detector runs only then). */
 bool arq_fsm_expect_pattern(const arq_session_t *sess, uint64_t now);
@@ -458,5 +463,17 @@ bool arq_conn_state_has_peer(arq_conn_state_t s);
  * @brief Human-readable name for an event (for log output).
  */
 const char *arq_event_name(arq_event_id_t ev);
+
+/* The carousel's open blocks as BUFFER shows them (arq_buffer_inflight_shown),
+ * as last set with tx_inflight_bytes, readable without the session lock
+ * (BUFFER from the TCP reactor). */
+int arq_fsm_tx_inflight_published(void);
+/* In a session the host has not ended, the peer's data is still on its way
+ * (car_peer_data_open); readable without the session lock. */
+bool arq_fsm_rx_open_published(void);
+/* What BUFFER counts of `inflight` unconfirmed bytes in the carousel's open
+ * blocks, `unstopped` of them in blocks no floor BREAK has said are in: those,
+ * but at least 1 while any is unconfirmed (0 means all acknowledged). */
+int arq_buffer_inflight_shown(int inflight, int unstopped);
 
 #endif /* ARQ_FSM_H_ */
